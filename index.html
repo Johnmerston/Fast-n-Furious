@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Fast n Furious · One Last Ride</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=2">
 </head>
 <body>
 <div id="app">
@@ -73,7 +73,7 @@
     <div id="ride-banner" class="ride-banner hidden">
       <div class="ride-banner-text">
         <b>Ride mode</b>
-        <span>Her texts play into your earphones, then the mic opens for 10 seconds.</span>
+        <span>Mic stays live — speak anytime; it sends when you pause.</span>
       </div>
       <button id="start-ride-btn" class="btn ride-btn" type="button">Start Ride Mode</button>
     </div>
@@ -89,8 +89,11 @@
   <!-- RIDE OVERLAY -->
   <section id="ride-overlay" class="overlay hidden" data-state="listening" aria-label="Ride mode">
     <div class="ride-top">
-      <div class="ride-brand">RIDE MODE <span id="ride-online" class="ride-pill">—</span></div>
-      <button id="ride-stop" class="ride-stop" type="button">End</button>
+      <div class="ride-brand">RIDE MODE <span id="ride-mic-pill" class="ride-pill mic-pill" data-mode="live">MIC LIVE</span><span id="ride-online" class="ride-pill">—</span></div>
+      <div class="ride-actions">
+        <button id="ride-mute" class="ride-mute" type="button">Pause mic</button>
+        <button id="ride-stop" class="ride-stop" type="button">End</button>
+      </div>
     </div>
 
     <div class="ride-center">
@@ -100,12 +103,15 @@
           <circle cx="110" cy="110" r="96" class="ring-progress" id="ring-progress"></circle>
         </svg>
         <div class="ride-ring-inner">
-          <div id="ride-count" class="ride-count">10</div>
+          <div id="ride-count" class="ride-count"></div>
           <div id="ride-icon" class="ride-icon">🎧</div>
         </div>
       </div>
-      <h2 id="ride-headline" class="ride-headline">Listening</h2>
-      <p id="ride-sub" class="ride-sub">Sandhra's messages will play in your earphones.</p>
+      <h2 id="ride-headline" class="ride-headline">Mic is live</h2>
+      <p id="ride-sub" class="ride-sub">Say something anytime — I'll send it when you pause.</p>
+      <div class="mic-meter" id="mic-meter" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+      </div>
     </div>
 
     <div class="ride-last">
@@ -113,7 +119,7 @@
       <div id="ride-last-text" class="ride-last-text">—</div>
     </div>
 
-    <p class="ride-warn">Keep this screen on. Don't lock the phone or leave Safari.</p>
+    <p class="ride-warn">Mic is live while Ride Mode is on. Pause it for private chats. Keep this screen on — don't lock or leave Safari.</p>
   </section>
 
   <!-- SETTINGS -->
@@ -130,9 +136,19 @@
         <input id="pref-read" type="checkbox" class="switch">
       </label>
       <label class="switch-row">
-        <span><b>Hands-free reply</b><small>After her message is fully read out, open the mic for 10 seconds and send it as a voice note with transcript.</small></span>
+        <span><b>Hands-free voice</b><small>In Ride Mode the mic stays live — whatever you say is sent as a voice note with transcript once you pause. Her texts still read aloud.</small></span>
         <input id="pref-auto" type="checkbox" class="switch">
       </label>
+
+      <div class="voice-row">
+        <label for="sens-select">Mic sensitivity</label>
+        <select id="sens-select" class="select">
+          <option value="low">Low — noisy wind, only loud speech</option>
+          <option value="normal">Normal — recommended</option>
+          <option value="high">High — quiet, picks up softer speech</option>
+        </select>
+        <small class="hint">Higher picks up softer speech. Lower it if wind noise keeps triggering sends.</small>
+      </div>
 
       <div class="voice-row">
         <label for="voice-select">Read-aloud voice</label>
@@ -151,6 +167,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 </div>
 <script src="config.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 
 A tiny two-person, hands-free comms app for a ride down NH544.
 
-- **John** (on the Dio): his phone reads Sandhra's texts aloud into his AirPods, then opens the mic for **10 seconds** so he can reply without touching the phone. His reply is sent as a voice clip **and** a Whisper transcript.
+- **John** (on the Dio): in Ride Mode the **mic stays live** the whole time. Whatever he says is auto-segmented by voice activity and sent as a voice clip **and** a Whisper transcript once he pauses (~1.3s). Sandhra's texts are read aloud into his AirPods; the mic is gated while she is being read out. Pause/Resume mic button + Mic sensitivity setting included.
 - **Sandhra** (in the Baleno): normal text chat. John's replies arrive as a transcript plus the original voice recording.
 - **Rooms**: pick a name (John / Sandhra) + a room code on both phones. No accounts, no installs.
 
@@ -19,18 +19,18 @@ iPhone Safari ──WebSocket──▶ Cloudflare Worker (fast-n-furious-relay)
                                  ▼
                      Durable Object per room code (SQLite)
                      ├─ text messages (Sandhra)
-                     ├─ voice notes (John, 10s WAV clips)
+                     ├─ voice notes (John, VAD-segmented WAV clips)
                      ├─ Whisper transcript (@cf/openai/whisper-large-v3-turbo)
                      └─ presence + history
 ```
 
 ### Ride Mode flow (John's phone)
 
-1. Tap **Start Ride Mode** once → requests mic permission, unlocks Safari audio, holds the screen wake lock. Keep the screen on, plugged in, Safari in the foreground.
-2. Sandhra's text arrives → chime → read aloud in the AirPods.
-3. Chime → **SPEAK NOW** countdown 10 → 9 → … → 0 → mic closes, clip uploads.
-4. If the 10 seconds are silent, nothing is sent. Noise suppression/AirPods mic is used for the recording.
-5. His clip lands on Sandhra's phone; the transcript appears in the same bubble a second or two later.
+1. Tap **Start Ride Mode** once → requests mic permission, unlocks Safari audio, holds the screen wake lock, and opens a **continuous mic** until End. Keep the screen on, plugged in, Safari in the foreground.
+2. The first ~0.8s learns the noise floor (fan/wind/helmet), then the mic VAD arms. The overlay shows a live level meter + **MIC LIVE**.
+3. John speaks → **Hearing you…** → when he pauses for ~1.3s (or hits 15s max), the clip uploads. A tentative capture needs 240ms of sustained sound and 650ms minimum to become a note.
+4. Her text arrives → chime → read aloud in the AirPods. While TTS plays (plus ~0.4s cooldown) the VAD is gated so her voice isn't captured; if John is mid-sentence, TTS waits for him to finish.
+5. **Pause mic** discards any in-progress capture and stops broadcasting until resumed. **Mic sensitivity** (Settings) switches the noise-margin between Low / Normal / High.
 6. Messages that arrive while reading/recording are queued and handled next.
 
 ### Frontend files
