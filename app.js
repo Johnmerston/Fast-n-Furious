@@ -910,7 +910,6 @@
 
     $("room-label").textContent = room;
     $("ride-banner").classList.toggle("hidden", name !== "John");
-    $("ride-banner").classList.toggle("hidden", name !== "John");
     $("composer").classList.remove("hidden");
     $("ride-last-text").textContent = "—";
 
@@ -1560,9 +1559,12 @@
       return;
     }
     ensureAudio();
-    try {
-      synth.cancel();
-    } catch {}
+    const wasSpeaking = Boolean(synth.speaking || synth.pending);
+    if (wasSpeaking) {
+      try {
+        synth.cancel();
+      } catch {}
+    }
     const u = makeUtterance("Sandhra, it's John. See you at the toll plaza, chetta.");
     ride.looseUtter = u;
     const go = () => {
@@ -1572,7 +1574,9 @@
         toast("Couldn't speak.");
       }
     };
-    setTimeout(go, 110);
+    // Safari wants the first speak directly inside the tap; only delay if we just cancelled.
+    if (wasSpeaking) setTimeout(go, 110);
+    else go();
   }
 
   /* ------------------------------ Join / Leave ------------------------------ */
@@ -1710,6 +1714,22 @@
         }
       }
     });
+
+    // iOS Safari: the software keyboard overlays the layout viewport.
+    // Track the visual viewport so the composer stays above the keyboard.
+    if (window.visualViewport) {
+      const vv = window.visualViewport;
+      const app = $("app");
+      const fit = () => {
+        app.style.height = `${Math.round(vv.height)}px`;
+        app.style.top = `${Math.round(vv.offsetTop)}px`;
+        app.style.bottom = "auto";
+        if (state.view === "chat") scrollBottom();
+      };
+      vv.addEventListener("resize", fit);
+      vv.addEventListener("scroll", fit);
+      fit();
+    }
   }
 
   function init() {
