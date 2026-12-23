@@ -724,7 +724,11 @@
     const row = el && el.querySelector(`[data-key="srv-${m.id}"]`);
     if (!row) return;
     const tr = row.querySelector(".voice-transcript");
-    if (tr) applyTranscript(tr, m);
+    if (tr) {
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+      applyTranscript(tr, m);
+      if (nearBottom) scrollBottom();
+    }
   }
 
   /* ------------------------------- Playback ------------------------------- */
