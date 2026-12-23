@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Fast n Furious · One Last Ride</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=2">
+  <link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
 <div id="app">
@@ -73,7 +73,7 @@
     <div id="ride-banner" class="ride-banner hidden">
       <div class="ride-banner-text">
         <b>Ride mode</b>
-        <span>Mic stays live — speak anytime; it sends when you pause.</span>
+        <span>Her texts play aloud. Tap the big button to record; tap again to send.</span>
       </div>
       <button id="start-ride-btn" class="btn ride-btn" type="button">Start Ride Mode</button>
     </div>
@@ -89,29 +89,25 @@
   <!-- RIDE OVERLAY -->
   <section id="ride-overlay" class="overlay hidden" data-state="listening" aria-label="Ride mode">
     <div class="ride-top">
-      <div class="ride-brand">RIDE MODE <span id="ride-mic-pill" class="ride-pill mic-pill" data-mode="live">MIC LIVE</span><span id="ride-online" class="ride-pill">—</span></div>
-      <div class="ride-actions">
-        <button id="ride-mute" class="ride-mute" type="button">Pause mic</button>
-        <button id="ride-stop" class="ride-stop" type="button">End</button>
-      </div>
+      <div class="ride-brand">RIDE MODE <span id="ride-mic-pill" class="ride-pill mic-pill" data-mode="live">TAP TO TALK</span><span id="ride-online" class="ride-pill">—</span></div>
+      <button id="ride-stop" class="ride-stop" type="button">End</button>
     </div>
 
     <div class="ride-center">
-      <div class="ride-ring">
-        <svg viewBox="0 0 220 220" class="ring-svg" aria-hidden="true">
-          <circle cx="110" cy="110" r="96" class="ring-track"></circle>
-          <circle cx="110" cy="110" r="96" class="ring-progress" id="ring-progress"></circle>
-        </svg>
-        <div class="ride-ring-inner">
-          <div id="ride-count" class="ride-count"></div>
-          <div id="ride-icon" class="ride-icon">🎧</div>
-        </div>
-      </div>
-      <h2 id="ride-headline" class="ride-headline">Mic is live</h2>
-      <p id="ride-sub" class="ride-sub">Say something anytime — I'll send it when you pause.</p>
-      <div class="mic-meter" id="mic-meter" aria-hidden="true">
-        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-      </div>
+      <button id="ride-talk-btn" class="ride-talk" type="button" aria-label="Tap to record a voice note">
+        <span class="ride-ring">
+          <svg viewBox="0 0 220 220" class="ring-svg" aria-hidden="true">
+            <circle cx="110" cy="110" r="96" class="ring-track"></circle>
+            <circle cx="110" cy="110" r="96" class="ring-progress" id="ring-progress"></circle>
+          </svg>
+          <span class="ride-ring-inner">
+            <span id="ride-count" class="ride-count"></span>
+            <span id="ride-icon" class="ride-icon">🎙</span>
+          </span>
+        </span>
+        <span id="ride-headline" class="ride-headline">Tap to talk</span>
+        <span id="ride-sub" class="ride-sub">Tap the big button to record. Tap again to send.</span>
+      </button>
     </div>
 
     <div class="ride-last">
@@ -119,7 +115,7 @@
       <div id="ride-last-text" class="ride-last-text">—</div>
     </div>
 
-    <p class="ride-warn">Mic is live while Ride Mode is on. Pause it for private chats. Keep this screen on — don't lock or leave Safari.</p>
+    <p class="ride-warn">Tap the big button to record; tap again to send (auto-sends at 20s). Keep this screen on — don't lock or leave Safari.</p>
   </section>
 
   <!-- SETTINGS -->
@@ -135,21 +131,6 @@
         <span><b>Read incoming messages aloud</b><small>Speak her texts into your earphones using Safari's voice.</small></span>
         <input id="pref-read" type="checkbox" class="switch">
       </label>
-      <label class="switch-row">
-        <span><b>Hands-free voice</b><small>In Ride Mode the mic stays live — whatever you say is sent as a voice note with transcript once you pause. Her texts still read aloud.</small></span>
-        <input id="pref-auto" type="checkbox" class="switch">
-      </label>
-
-      <div class="voice-row">
-        <label for="sens-select">Mic sensitivity</label>
-        <select id="sens-select" class="select">
-          <option value="low">Low — noisy wind, only loud speech</option>
-          <option value="normal">Normal — recommended</option>
-          <option value="high">High — quiet, picks up softer speech</option>
-        </select>
-        <small class="hint">Higher picks up softer speech. Lower it if wind noise keeps triggering sends.</small>
-      </div>
-
       <div class="voice-row">
         <label for="voice-select">Read-aloud voice</label>
         <select id="voice-select" class="select"></select>
@@ -160,13 +141,13 @@
         <button id="change-room-btn" class="btn ghost" type="button">Change name / room</button>
         <button id="leave-btn" class="btn danger" type="button">Leave room</button>
       </div>
-      <p class="fineprint">Messages stay in this room until the room is cleared. Your speech is read by Safari on this phone; transcripts come from Whisper.</p>
+      <p class="fineprint">In Ride Mode, tap the big button to record a voice note and tap again to send — it's transcribed on the server. Messages stay in this room.</p>
     </div>
   </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 </div>
 <script src="config.js"></script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

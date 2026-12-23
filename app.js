@@ -1,6 +1,6 @@
 /* Fast n Furious · One Last Ride
  * Static client for the Cloudflare relay Worker.
- * Presets: John = read aloud + continuous live mic voice notes; Sandhra = keyboard + text.
+ * Presets: John = read aloud + tap-to-talk voice notes; Sandhra = keyboard + text.
  */
 (() => {
   "use strict";
@@ -11,30 +11,15 @@
 
   const ROOM_RE = /^[A-Z0-9]{4,12}$/;
   const MAX_TEXT = 500;
-
-  // Continuous-mic voice activity detection tuning.
-  const VAD = {
-    tickMs: 60,
-    onsetMs: 240, // sustained sound needed to confirm speech
-    endSilenceMs: 1300, // pause length that closes a voice note
-    minSpeechMs: 650,
-    maxClipMs: 15000,
-    calibrateMs: 800, // learn the fan / wind floor first
-    gateCooldownMs: 420, // ignore the mic briefly after her TTS finishes
-    sensitivities: {
-      low: { ratio: 3.4, abs: 0.018 }, // noisy wind: only strong speech
-      normal: { ratio: 2.7, abs: 0.011 },
-      high: { ratio: 2.1, abs: 0.006 }, // quiet: softer speech
-    },
-  };
+  const TAP_MAX_MS = 20000; // tap-to-talk auto-sends at 20s
 
   const PRESETS = {
-    John: { readAloud: true, autoReply: true, voiceURI: "", micSensitivity: "normal" },
-    Sandhra: { readAloud: false, autoReply: false, voiceURI: "", micSensitivity: "normal" },
+    John: { readAloud: true, voiceURI: "" },
+    Sandhra: { readAloud: false, voiceURI: "" },
   };
 
   const ROLE_COPY = {
-    John: "Ride mode preset: the mic stays live for the whole ride. Whatever you say is sent to Sandhra as a voice note plus transcript when you pause; her texts still play aloud in your AirPods.",
+    John: "Ride mode preset: tap to talk. Sandhra's texts are read aloud in your AirPods; tap the big button to record and tap again to send. She gets a transcript plus your original clip.",
     Sandhra: "Text preset: type as usual. John hears your texts in his earphones; his replies arrive here as a transcript plus his original voice recording.",
   };
 
@@ -96,21 +81,16 @@
     queue: [],
     readerRunning: false,
     reading: false,
-    gateUntil: 0,
-    muted: false,
+    readGen: 0,
+    recording: false,
+    startingMic: false,
+    sending: false,
+    rec: null,
     wakeLock: null,
     finishSpeak: null,
     noticeTimer: null,
-    startupGateTimer: null,
     currentUtter: null,
     looseUtter: null,
-  };
-
-  // Continuous mic engine (Ride Mode).
-  const mic = {
-    engine: null,
-    sessionId: 0,
-    recovering: false,
   };
 
   /* -------------------------- Profile / storage -------------------------- */
@@ -119,9 +99,7 @@
     const p = { ...base, ...(raw || {}) };
     return {
       readAloud: Boolean(p.readAloud),
-      autoReply: Boolean(p.autoReply) && Boolean(p.readAloud),
       voiceURI: typeof p.voiceURI === "string" ? p.voiceURI : "",
-      micSensitivity: ["low", "normal", "high"].includes(p.micSensitivity) ? p.micSensitivity : "normal",
     };
   }
 
@@ -591,7 +569,7 @@
 
   function emptyCopy() {
     if (state.name === "John") {
-      return ["Waiting for Sandhra to text.", "Tap Start Ride Mode — her messages play in your AirPods, and the mic stays live so you can speak whenever you like."];
+      return ["Waiting for Sandhra to text.", "Tap Start Ride Mode — her messages play in your AirPods, and the big button records your reply."];
     }
     return ["No messages yet.", "Say something — it lands on John's phone right away."];
   }
@@ -1180,31 +1158,22 @@
     return ride.active && ride.session === session;
   }
 
-  function isRide(session) {
-    return ride.active && ride.session === session;
-  }
-
-  function meterStates(st) {
-    return st === "listening" || st === "hearing" || st === "sent";
-  }
-
   function setRideState(stateName, opts = {}) {
     const overlay = $("ride-overlay");
     if (!overlay) return;
     overlay.dataset.state = stateName;
 
     const defaults = {
-      listening: ["🎧", "Mic is live", "Say something anytime — I'll send it when you pause."],
-      reading: ["🔊", "Reading her message", "Hold on — the mic picks back up when she's done."],
-      hearing: ["🎙", "Hearing you…", "Keep going. It sends automatically after you pause."],
+      idle: ["🎙", "Tap to talk", "Tap the big button to record. Tap again to send."],
+      recording: ["🎙", "Recording…", "Tap the button to send. Auto-sends at 20s."],
+      reading: ["🔊", "Reading her message", "Tap to record — this cuts the reading short."],
       processing: ["⏳", "Packaging your note", "Almost there…"],
       sending: ["📤", "Sending…", "Your voice note is on its way with a transcript."],
-      sent: ["✓", "Sent", "Mic is live again."],
-      paused: ["🔇", "Mic paused", "Tap Resume mic when you're ready to talk."],
-      notice: ["🎧", opts.headline || "Listening", opts.sub || "Say something anytime."],
-      error: ["⚠️", opts.headline || "Mic problem", opts.sub || "Allow the microphone for this site in Safari, then restart Ride Mode."],
+      sent: ["✓", "Sent", "Tap to talk again."],
+      notice: ["🎙", opts.headline || "Tap to talk", opts.sub || "Tap the big button to record."],
+      error: ["⚠️", opts.headline || "Mic problem", opts.sub || "Allow the microphone for this site in Safari, then tap to talk."],
     };
-    const [defaultIcon, h, s] = defaults[stateName] || defaults.listening;
+    const [defaultIcon, h, s] = defaults[stateName] || defaults.idle;
     const shownIcon = opts.icon || defaultIcon;
     const icon = $("ride-icon");
     const headline = $("ride-headline");
@@ -1218,20 +1187,17 @@
 
     const pill = $("ride-mic-pill");
     if (pill) {
-      let label = "MIC LIVE";
+      let label = "TAP TO TALK";
       let mode = "live";
-      if (stateName === "reading") {
-        label = "MIC ON HOLD";
+      if (stateName === "recording") {
+        label = "RECORDING";
+        mode = "rec";
+      } else if (stateName === "reading") {
+        label = "READING";
         mode = "hold";
-      } else if (stateName === "hearing") {
-        label = "HEARING YOU";
-        mode = "live";
       } else if (stateName === "processing" || stateName === "sending") {
         label = "SENDING";
         mode = "hold";
-      } else if (stateName === "paused") {
-        label = "MIC PAUSED";
-        mode = "paused";
       } else if (stateName === "error") {
         label = "MIC OFF";
         mode = "off";
@@ -1240,58 +1206,28 @@
       pill.dataset.mode = mode;
     }
 
-    if (!meterStates(stateName)) {
-      const ring = $("ring-progress");
-      if (ring) ring.style.strokeDashoffset = `${2 * Math.PI * 96}`;
-      paintMicMeter(0);
-    }
-  }
-
-  let meterPaint = 0;
-
-  function paintMicMeter(level) {
-    const lvl = Math.max(0, Math.min(1, level));
-    meterPaint = (meterPaint + 1) % 1000;
-    const factors = [0.38, 0.6, 0.85, 1, 0.78, 0.52, 0.9, 0.68, 0.42];
-    const bars = document.querySelectorAll("#mic-meter span");
-    bars.forEach((bar, i) => {
-      const wobble = 0.86 + 0.14 * Math.sin(meterPaint * 0.9 + i * 1.7);
-      const height = 4 + lvl * 36 * factors[i] * wobble;
-      bar.style.height = `${Math.max(4, Math.round(height))}px`;
-    });
-    const overlay = $("ride-overlay");
-    if (overlay && meterStates(overlay.dataset.state)) {
+    if (stateName !== "recording") {
       const ring = $("ring-progress");
       if (ring) {
-        const C = 2 * Math.PI * 96;
-        const frac = Math.min(1, Math.pow(lvl, 0.6));
-        ring.style.strokeDasharray = `${C}`;
-        ring.style.strokeDashoffset = `${C * (1 - frac)}`;
+        ring.style.strokeDasharray = `${2 * Math.PI * 96}`;
+        ring.style.strokeDashoffset = "0";
       }
+      const count = $("ride-count");
+      if (count) count.textContent = "";
     }
   }
 
-  function resetMicOnset(engine) {
-    const e = engine || mic.engine;
-    if (e) e.onsetAt = 0;
-  }
-
-  function micBusy() {
-    const e = mic.engine;
-    return Boolean(e && (e.capturing || e.finalizing));
-  }
-
-  function settleRideState(session) {
-    if (!isRide(session)) return;
-    const overlay = $("ride-overlay");
-    const st = overlay && overlay.dataset.state;
-    if (st === "error" || st === "notice") return;
-    if (ride.reading) return;
-    if (ride.muted) {
-      setRideState("paused");
-      return;
+  function updateTapRecordingUI(elapsedMs) {
+    const remain = Math.max(0, TAP_MAX_MS - elapsedMs);
+    const count = $("ride-count");
+    if (count) count.textContent = String(Math.max(1, Math.ceil(remain / 1000)));
+    const ring = $("ring-progress");
+    if (ring) {
+      const C = 2 * Math.PI * 96;
+      const frac = Math.min(1, Math.max(0, elapsedMs / TAP_MAX_MS));
+      ring.style.strokeDasharray = `${C}`;
+      ring.style.strokeDashoffset = `${C * frac}`;
     }
-    if (mic.engine && !micBusy()) setRideState("listening");
   }
 
   async function acquireWakeLock() {
@@ -1318,10 +1254,10 @@
     const session = ride.session;
     ride.noticeTimer = setTimeout(() => {
       if (!isRide(session)) return;
-      if (!mic.engine) return; // start/permission failure: keep the instructions up
-      ride.reading = false;
-      settleRideState(session);
-    }, 4500);
+      if (ride.recording || ride.sending || ride.reading) return;
+      setRideState("idle");
+      kickReader();
+    }, 4200);
   }
 
   function flashRideNotice(text) {
@@ -1330,391 +1266,248 @@
     const session = ride.session;
     ride.noticeTimer = setTimeout(() => {
       if (!isRide(session)) return;
-      ride.gateUntil = performance.now() + 300;
-      settleRideState(session);
+      if (ride.recording || ride.sending || ride.reading) return;
+      setRideState("idle");
+      kickReader();
     }, 1400);
   }
 
-  /* --------------------------- Continuous mic engine --------------------------- */
-
-  function stopMicEngine() {
-    mic.sessionId++;
-    const engine = mic.engine;
-    mic.engine = null;
-    if (!engine) return;
-    clearInterval(engine.timer);
-    const cap = engine.capturing;
-    engine.capturing = null;
-    if (cap) {
+  function stopSpeechNow() {
+    try {
+      window.speechSynthesis && window.speechSynthesis.cancel();
+    } catch {}
+    if (ride.finishSpeak) {
+      const f = ride.finishSpeak;
+      ride.finishSpeak = null;
       try {
-        if (cap.recorder && cap.recorder.state !== "inactive") cap.recorder.stop();
+        f();
       } catch {}
     }
-    try {
-      engine.source && engine.source.disconnect();
-    } catch {}
-    try {
-      engine.analyser && engine.analyser.disconnect();
-    } catch {}
-    try {
-      engine.sink && engine.sink.disconnect();
-    } catch {}
-    stopStream(engine.stream);
   }
 
-  async function startMicEngine(session) {
-    stopMicEngine();
-    const myId = ++mic.sessionId;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      if (isRide(session)) showRideError("Mic unavailable", "This browser can't access the microphone here.");
-      return false;
-    }
-    let stream;
+  function speakCue(text) {
+    const synth = window.speechSynthesis;
+    if (!synth || typeof SpeechSynthesisUtterance === "undefined") return;
     try {
+      const u = makeUtterance(text);
+      u.rate = 1.15;
+      ride.looseUtter = u;
+      synth.speak(u);
+    } catch {}
+  }
+
+  /* ------------------------------ Tap-to-talk ------------------------------ */
+
+  function kickReader() {
+    if (ride.active && ride.queue.length && !ride.recording && !ride.sending && !ride.reading && !ride.readerRunning) {
+      startRideLoop();
+    }
+  }
+
+  function onTalkTap() {
+    if (!ride.active) return;
+    if (ride.recording) {
+      stopTapRecording();
+      return;
+    }
+    if (ride.sending || ride.startingMic) return;
+    if (ride.reading) {
+      // Barge-in: cut her read-aloud and start recording right away.
+      ride.readGen++;
+      ride.reading = false;
+      stopSpeechNow();
+    }
+    clearTimeout(ride.noticeTimer);
+    startTapRecording();
+  }
+
+  async function startTapRecording() {
+    if (!ride.active || ride.recording || ride.sending || ride.startingMic) return;
+    const session = ride.session;
+    ride.startingMic = true;
+    ensureAudio();
+    let stream = null;
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("no mediaDevices");
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      if (!isRide(session) || ride.recording || ride.sending) {
+        stopStream(stream);
+        return;
+      }
+
+      // Stop leftover speech (e.g. the "Sent." cue) so it doesn't leak into the clip.
+      stopSpeechNow();
+      playTone(880, 0.09, 0.14);
+      await sleep(160); // let the start tone clear before recording begins
+      if (!isRide(session) || ride.recording || ride.sending) {
+        stopStream(stream);
+        return;
+      }
+
+      let recorder;
+      const preferred = pickRecorderMime();
+      try {
+        recorder = preferred ? new MediaRecorder(stream, { mimeType: preferred }) : new MediaRecorder(stream);
+      } catch {
+        try {
+          recorder = new MediaRecorder(stream);
+        } catch {
+          stopStream(stream);
+          showRideError("Recording unsupported", "This browser can't record audio here.");
+          return;
+        }
+      }
+      const chunks = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size) chunks.push(e.data);
+      };
+      const stopped = new Promise((resolve) => {
+        recorder.onstop = resolve;
+      });
+      try {
+        recorder.start(250);
+      } catch {
+        stopStream(stream);
+        showRideError("Couldn't record", "Tap the button to try again.");
+        return;
+      }
+
+      const rec = {
+        stream,
+        recorder,
+        chunks,
+        stopped,
+        startAt: performance.now(),
+        mime: recorder.mimeType || preferred || "audio/mp4",
+        raf: 0,
+        maxTimeout: null,
+      };
+      ride.rec = rec;
+      ride.recording = true;
+      setRideState("recording");
+      updateTapRecordingUI(0);
+
+      const paint = () => {
+        if (!ride.recording || ride.rec !== rec) return;
+        updateTapRecordingUI(performance.now() - rec.startAt);
+        rec.raf = requestAnimationFrame(paint);
+      };
+      rec.raf = requestAnimationFrame(paint);
+      rec.maxTimeout = setTimeout(() => {
+        if (ride.rec === rec && ride.recording) stopTapRecording();
+      }, TAP_MAX_MS + 80);
     } catch (err) {
       if (isRide(session)) {
         showRideError(
           "Mic permission",
-          "Allow the microphone for this site in Safari (tap “aA” → Website Settings), then tap End and Start Ride Mode again."
+          "Allow the microphone for this site in Safari (tap “aA” → Website Settings), then tap the button to try again."
         );
       }
-      return false;
-    }
-    if (!isRide(session) || myId !== mic.sessionId) {
-      stopStream(stream);
-      return false;
-    }
-
-    const ctx = ensureAudio();
-    if (!ctx) {
-      stopStream(stream);
-      if (isRide(session)) showRideError("Audio unavailable", "Couldn't start audio processing on this browser.");
-      return false;
-    }
-    try {
-      if (ctx.state === "suspended") await ctx.resume();
-    } catch {}
-
-    let source;
-    let analyser;
-    let sink;
-    try {
-      source = ctx.createMediaStreamSource(stream);
-      analyser = ctx.createAnalyser();
-      analyser.fftSize = 2048;
-      analyser.smoothingTimeConstant = 0.2;
-      sink = ctx.createGain();
-      sink.gain.value = 0;
-      source.connect(analyser);
-      analyser.connect(sink);
-      sink.connect(ctx.destination);
-    } catch (err) {
-      stopStream(stream);
-      if (isRide(session)) showRideError("Mic unavailable", "Safari couldn't analyse the microphone stream.");
-      return false;
-    }
-
-    const engine = {
-      session,
-      stream,
-      source,
-      analyser,
-      sink,
-      data: new Float32Array(analyser.fftSize),
-      timer: null,
-      noiseFloor: 0.004,
-      calibStart: 0,
-      calibUntil: 0,
-      calibSum: 0,
-      calibCount: 0,
-      onsetAt: 0,
-      capturing: null,
-      finalizing: false,
-      lastLevel: 0,
-    };
-    mic.engine = engine;
-
-    try {
-      stream.getAudioTracks().forEach((track) => {
-        track.addEventListener("ended", () => {
-          if (ride.active && mic.engine === engine) recoverMic(engine.session);
-        });
-      });
-    } catch {}
-
-    engine.timer = setInterval(() => vadTick(engine), VAD.tickMs);
-    return true;
-  }
-
-  async function recoverMic(session) {
-    if (!isRide(session) || mic.recovering) return;
-    mic.recovering = true;
-    try {
-      showRideError("Mic interrupted", "Trying to restart the microphone…");
-      stopMicEngine();
-      if (!isRide(session)) return;
-      const ok = await startMicEngine(session);
-      if (ok && isRide(session)) {
-        ride.reading = false;
-        ride.gateUntil = performance.now() + VAD.gateCooldownMs;
-        resetMicOnset();
-        settleRideState(session);
-      }
     } finally {
-      mic.recovering = false;
+      if (stream && !ride.recording) stopStream(stream);
+      ride.startingMic = false;
     }
   }
 
-  function beginMicCapture(engine, now) {
-    if (!engine || engine.capturing || engine.finalizing) return;
-    if (ride.reading || ride.muted || !ride.active) return;
-    let recorder;
-    const preferred = pickRecorderMime();
-    try {
-      recorder = preferred ? new MediaRecorder(engine.stream, { mimeType: preferred }) : new MediaRecorder(engine.stream);
-    } catch {
+  function stopTapRecording() {
+    const rec = ride.rec;
+    if (!rec || !ride.recording) return;
+    ride.recording = false;
+    ride.rec = null;
+    ride.sending = true;
+    cancelAnimationFrame(rec.raf);
+    clearTimeout(rec.maxTimeout);
+    const session = ride.session;
+    playTone(520, 0.11, 0.14);
+    setRideState("processing");
+
+    (async () => {
       try {
-        recorder = new MediaRecorder(engine.stream);
-      } catch {
-        return;
-      }
-    }
-    const chunks = [];
-    recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size) chunks.push(e.data);
-    };
-    const stopped = new Promise((resolve) => {
-      recorder.onstop = resolve;
-    });
-    try {
-      recorder.start(250);
-    } catch {
-      return;
-    }
-    engine.capturing = {
-      recorder,
-      chunks,
-      stopped,
-      startAt: now,
-      lastVoiceAt: now,
-      onsetAt: now,
-      confirmed: false,
-      mime: recorder.mimeType || preferred || "audio/mp4",
-    };
-  }
+        try {
+          if (rec.recorder.state !== "inactive") rec.recorder.stop();
+        } catch {}
+        await Promise.race([rec.stopped, sleep(1500)]);
+        stopStream(rec.stream);
+        if (!isRide(session)) return;
 
-  function cancelMicCapture(engine) {
-    if (!engine || !engine.capturing) return;
-    const cap = engine.capturing;
-    engine.capturing = null;
-    try {
-      if (cap.recorder && cap.recorder.state !== "inactive") cap.recorder.stop();
-    } catch {}
-  }
-
-  async function finishMicCapture(engine, cap) {
-    if (mic.engine !== engine) return;
-    engine.capturing = null;
-    engine.finalizing = true;
-    resetMicOnset(engine);
-    const session = engine.session;
-    try {
-      setRideState("processing");
-      try {
-        if (cap.recorder.state !== "inactive") cap.recorder.stop();
-      } catch {}
-      await Promise.race([cap.stopped, sleep(1500)]);
-      if (!isRide(session) || mic.engine !== engine) return;
-
-      let blob = null;
-      try {
-        blob = new Blob(cap.chunks, { type: cap.mime || "audio/mp4" });
-      } catch {}
-      if (!blob || blob.size < 500) return;
-
-      let wav = null;
-      try {
-        wav = await blobToWav16k(blob);
-      } catch {
-        wav = null;
-      }
-      if (!isRide(session) || mic.engine !== engine) return;
-
-      let payload;
-      if (wav) {
-        if (wav.silent) {
-          flashRideNotice("Too quiet — not sent");
+        let blob = null;
+        try {
+          blob = new Blob(rec.chunks, { type: rec.mime || "audio/mp4" });
+        } catch {}
+        if (!blob || blob.size < 500) {
+          flashRideNotice("Nothing recorded — not sent");
           return;
         }
-        const audioB64 = arrayBufferToBase64(await wav.wav.arrayBuffer());
-        payload = {
-          type: "voice",
-          clientId: crypto.randomUUID(),
-          mime: "audio/wav",
-          durationMs: wav.durationMs || 1000,
-          audio: audioB64,
-        };
-      } else {
-        // Decode fallback: send the raw Safari recording so the reply is never lost.
+
+        let wav = null;
         try {
-          const audioB64 = arrayBufferToBase64(await blob.arrayBuffer());
+          wav = await blobToWav16k(blob);
+        } catch {
+          wav = null;
+        }
+        if (!isRide(session)) return;
+
+        let payload;
+        if (wav) {
+          if (wav.silent) {
+            flashRideNotice("Too quiet — not sent");
+            return;
+          }
+          const audioB64 = arrayBufferToBase64(await wav.wav.arrayBuffer());
           payload = {
             type: "voice",
             clientId: crypto.randomUUID(),
-            mime: String(blob.type || "audio/mp4").split(";")[0] || "audio/mp4",
-            durationMs: Math.max(1000, Math.round(performance.now() - cap.startAt)),
+            mime: "audio/wav",
+            durationMs: wav.durationMs || 1000,
             audio: audioB64,
           };
-        } catch {
-          return;
+        } else {
+          // Decode fallback: send the raw Safari recording so the reply is never lost.
+          try {
+            const audioB64 = arrayBufferToBase64(await blob.arrayBuffer());
+            payload = {
+              type: "voice",
+              clientId: crypto.randomUUID(),
+              mime: String(blob.type || "audio/mp4").split(";")[0] || "audio/mp4",
+              durationMs: Math.max(1000, Math.round(performance.now() - rec.startAt)),
+              audio: audioB64,
+            };
+          } catch {
+            flashRideNotice("Couldn't package recording");
+            return;
+          }
         }
-      }
 
-      setRideState("sending");
-      queueOutbox(payload);
-      setRideState("sent");
-      clearTimeout(ride.noticeTimer);
-      ride.noticeTimer = setTimeout(() => {
-        if (!isRide(session) || mic.engine !== engine) return;
-        if (ride.reading) return;
-        settleRideState(session);
-      }, 1100);
-    } finally {
-      engine.finalizing = false;
-      if (isRide(session) && mic.engine === engine) {
-        if (!ride.reading && !ride.muted && !engine.capturing) {
+        setRideState("sending");
+        queueOutbox(payload);
+        ride.sending = false;
+        setRideState("sent");
+        playTone(720, 0.1, 0.14);
+        speakCue("Sent.");
+        clearTimeout(ride.noticeTimer);
+        ride.noticeTimer = setTimeout(() => {
+          if (!isRide(session)) return;
+          if (ride.recording || ride.sending || ride.reading) return;
+          setRideState("idle");
+          kickReader();
+        }, 850);
+      } catch (err) {
+        if (isRide(session) && !ride.recording) flashRideNotice("Couldn't send — try again");
+      } finally {
+        stopStream(rec.stream);
+        ride.sending = false;
+        if (isRide(session) && !ride.recording && !ride.reading) {
           const overlay = $("ride-overlay");
           const st = overlay && overlay.dataset.state;
-          if (st === "processing" || st === "sending") setRideState("listening");
+          if (st === "processing" || st === "sending") {
+            setRideState("idle");
+            kickReader();
+          }
         }
       }
-    }
-  }
-
-  function vadTick(engine) {
-    if (!ride.active || mic.engine !== engine) return;
-    if (audioCtx && audioCtx.state === "suspended") {
-      try {
-        audioCtx.resume().catch(() => {});
-      } catch {}
-    }
-    let rms = 0;
-    try {
-      engine.analyser.getFloatTimeDomainData(engine.data);
-      const d = engine.data;
-      let sum = 0;
-      for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
-      rms = Math.sqrt(sum / d.length);
-    } catch {
-      return;
-    }
-    if (!Number.isFinite(rms)) rms = 0;
-    engine.lastLevel = rms;
-
-    const overlay = $("ride-overlay");
-    const overlayState = overlay && overlay.dataset.state;
-    if (meterStates(overlayState)) {
-      paintMicMeter(Math.min(1, Math.pow(rms / 0.12, 0.6)));
-    }
-
-    const now = performance.now();
-    const cfgBase = VAD.sensitivities[state.prefs.micSensitivity] || VAD.sensitivities.normal;
-    const cap = engine.capturing;
-
-    // An utterance that started before her message arrived is allowed to finish.
-    if (cap) {
-      const endThr = Math.max(cfgBase.abs * 0.65, engine.noiseFloor * (1 + (cfgBase.ratio - 1) * 0.55));
-      if (rms > endThr) cap.lastVoiceAt = now;
-
-      if (!cap.confirmed) {
-        if (now - cap.onsetAt >= VAD.onsetMs && rms > endThr) {
-          cap.confirmed = true;
-          if (!ride.reading) setRideState("hearing");
-        } else if (now - cap.lastVoiceAt > 380) {
-          cancelMicCapture(engine);
-          resetMicOnset(engine);
-          return;
-        } else {
-          return;
-        }
-      }
-
-      const elapsed = now - cap.onsetAt;
-      if (elapsed >= VAD.maxClipMs) {
-        engine.capturing = null;
-        finishMicCapture(engine, cap);
-      } else {
-        const silence = now - cap.lastVoiceAt;
-        if (elapsed >= VAD.minSpeechMs && silence >= VAD.endSilenceMs) {
-          engine.capturing = null;
-          finishMicCapture(engine, cap);
-        }
-      }
-      return;
-    }
-
-    if (engine.finalizing) return;
-
-    // Gate: her TTS is playing, post-TTS cooldown, paused, or notice.
-    if (ride.reading || ride.muted || now < ride.gateUntil) {
-      resetMicOnset(engine);
-      return;
-    }
-    if (overlayState === "error" || overlayState === "notice") return;
-
-    // Learn the fan/wind floor for a beat before arming.
-    if (!engine.calibStart) {
-      engine.calibStart = now;
-      engine.calibUntil = now + VAD.calibrateMs;
-      engine.calibSum = 0;
-      engine.calibCount = 0;
-    }
-    if (engine.calibUntil) {
-      if (now < engine.calibUntil) {
-        engine.calibSum += rms * rms;
-        engine.calibCount++;
-        resetMicOnset(engine);
-        return;
-      }
-      engine.noiseFloor = Math.max(0.0012, Math.sqrt(engine.calibSum / Math.max(1, engine.calibCount)));
-      engine.calibUntil = 0;
-      return;
-    }
-
-    const threshold = Math.max(cfgBase.abs, engine.noiseFloor * cfgBase.ratio);
-    if (rms > threshold) {
-      // Start recording straight away (pre-roll) and confirm only if it persists.
-      beginMicCapture(engine, now);
-    } else {
-      // Slowly track a rising/falling room floor only while it's clearly below speech.
-      engine.noiseFloor = Math.max(0.0012, engine.noiseFloor * 0.95 + rms * 0.05);
-      resetMicOnset(engine);
-    }
-  }
-
-  function toggleRideMute() {
-    if (!ride.active) return;
-    ride.muted = !ride.muted;
-    const btn = $("ride-mute");
-    if (btn) {
-      btn.textContent = ride.muted ? "Resume mic" : "Pause mic";
-      btn.classList.toggle("is-paused", ride.muted);
-    }
-    if (ride.muted) {
-      const engine = mic.engine;
-      if (engine) {
-        resetMicOnset(engine);
-        if (engine.capturing) cancelMicCapture(engine);
-      }
-      if (!ride.reading && !micBusy()) setRideState("paused");
-    } else {
-      ride.gateUntil = performance.now() + 280;
-      resetMicOnset();
-      if (!ride.reading) setRideState("listening");
-    }
+    })();
   }
 
   async function startRideMode() {
@@ -1722,9 +1515,7 @@
     const overlay = $("ride-overlay");
     if (!overlay) return;
 
-    // Force the preset on for Ride Mode.
     state.prefs.readAloud = true;
-    state.prefs.autoReply = true;
     saveProfile();
 
     ride.active = true;
@@ -1732,17 +1523,14 @@
     const session = ride.session;
     ride.queue = [];
     ride.readerRunning = false;
-    ride.reading = true;
-    ride.gateUntil = 0;
-    ride.muted = false;
+    ride.reading = false;
+    ride.readGen++;
+    ride.recording = false;
+    ride.startingMic = false;
+    ride.sending = false;
+    ride.rec = null;
     ride.finishSpeak = null;
     clearTimeout(ride.noticeTimer);
-    clearTimeout(ride.startupGateTimer);
-    const muteBtn = $("ride-mute");
-    if (muteBtn) {
-      muteBtn.textContent = "Pause mic";
-      muteBtn.classList.remove("is-paused");
-    }
 
     ensureAudio();
     try {
@@ -1750,47 +1538,26 @@
     } catch {}
 
     overlay.classList.remove("hidden");
-    setRideState("reading", {
-      icon: "🎙",
-      headline: "Starting Ride Mode",
-      sub: "Allow microphone access if Safari asks.",
-    });
     $("ride-last-text").textContent = "—";
     refreshPresenceFromState();
+    setRideState("idle");
     acquireWakeLock();
 
-    let opened = false;
-    let micSettled = false;
-    let micOk = false;
-    const openGate = () => {
-      if (opened || ride.session !== session) return;
-      opened = true;
-      if (!ride.active || ride.session !== session) return;
-      ride.gateUntil = performance.now() + VAD.gateCooldownMs;
-      ride.reading = false;
-      resetMicOnset();
-      ensureAudio();
-      if (micSettled && micOk) {
-        try {
-          playTone(620, 0.06, 0.09);
-        } catch {}
-        settleRideState(session);
+    // Prime TTS inside this gesture and give an audible cue.
+    primeSpeech("Tap the big button to record.");
+
+    // Ask for the mic once now, so tapping while moving doesn't raise a permission sheet.
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("no mediaDevices");
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stopStream(s);
+    } catch (err) {
+      if (isRide(session)) {
+        showRideError(
+          "Mic permission",
+          "Allow the microphone for this site in Safari (tap “aA” → Website Settings), then tap the big button to try again."
+        );
       }
-    };
-
-    // Prime speech inside the gesture; its end signals that the mic gate can open.
-    primeSpeech("Mic is live.", openGate);
-    ride.startupGateTimer = setTimeout(openGate, 5500);
-
-    const ok = await startMicEngine(session);
-    micSettled = true;
-    micOk = ok;
-    if (ok && isRide(session) && opened) {
-      ensureAudio();
-      try {
-        playTone(620, 0.06, 0.09);
-      } catch {}
-      settleRideState(session);
     }
   }
 
@@ -1798,17 +1565,26 @@
     const wasActive = ride.active;
     ride.active = false;
     ride.session++;
+    ride.readGen++;
     ride.queue = [];
     ride.readerRunning = false;
     ride.reading = false;
-    ride.muted = false;
-    ride.gateUntil = 0;
+    ride.recording = false;
+    ride.startingMic = false;
+    ride.sending = false;
+    const rec = ride.rec;
+    ride.rec = null;
     clearTimeout(ride.noticeTimer);
-    clearTimeout(ride.startupGateTimer);
-    ride.startupGateTimer = null;
-    stopMicEngine();
+    if (rec) {
+      cancelAnimationFrame(rec.raf);
+      clearTimeout(rec.maxTimeout);
+      try {
+        if (rec.recorder && rec.recorder.state !== "inactive") rec.recorder.stop();
+      } catch {}
+      stopStream(rec.stream);
+    }
     try {
-      if (wasActive) ride.finishSpeak && ride.finishSpeak();
+      if (wasActive && ride.finishSpeak) ride.finishSpeak();
     } catch {}
     ride.finishSpeak = null;
     try {
@@ -1817,15 +1593,7 @@
     releaseWakeLock();
     const overlay = $("ride-overlay");
     if (overlay) overlay.classList.add("hidden");
-    setRideState("listening");
-    paintMicMeter(0);
-  }
-
-  async function waitMicIdle(session, maxMs = 17000) {
-    const t0 = performance.now();
-    while (isRide(session) && micBusy() && performance.now() - t0 < maxMs) {
-      await sleep(80);
-    }
+    setRideState("idle");
   }
 
   function startRideLoop() {
@@ -1836,40 +1604,43 @@
     (async () => {
       try {
         while (isRide(session) && ride.queue.length) {
+          if (ride.recording || ride.sending) {
+            await sleep(150);
+            continue;
+          }
           // Let quick bursts of texts arrive so they are read as one batch.
           await sleep(620);
           if (!isRide(session)) break;
+          if (ride.recording || ride.sending) continue;
           if (!ride.queue.length) continue;
 
           const batch = ride.queue.splice(0, ride.queue.length);
-          // hold the mic gate while we wait for his current utterance / read her message
+          const gen = ++ride.readGen;
           ride.reading = true;
-          resetMicOnset();
-          if (micBusy()) await waitMicIdle(session, 17000);
-          if (!isRide(session)) break;
-
           setRideState("reading");
           try {
             playTone(880, 0.09, 0.1);
           } catch {}
-          for (const m of batch) {
-            if (!isRide(session)) break;
-            if (m.kind === "text") await speakRideText(m.text, session);
+
+          for (let i = 0; i < batch.length; i++) {
+            if (!isRide(session) || ride.readGen !== gen) {
+              if (isRide(session) && ride.readGen !== gen) ride.queue.unshift(...batch.slice(i));
+              break;
+            }
+            if (batch[i].kind === "text") await speakRideText(batch[i].text, session);
+            if (ride.readGen !== gen) {
+              if (isRide(session)) ride.queue.unshift(...batch.slice(i + 1));
+              break;
+            }
           }
           if (!isRide(session)) break;
-          await sleep(320);
-          if (!isRide(session)) break;
+          if (ride.readGen !== gen) continue;
 
-          // Reopen the mic gate after a short cooldown; the tick inside is inaudible to the VAD.
-          ensureAudio();
-          ride.gateUntil = performance.now() + VAD.gateCooldownMs;
           ride.reading = false;
-          resetMicOnset();
-          try {
-            playTone(620, 0.06, 0.09);
-          } catch {}
-          if (ride.muted) setRideState("paused");
-          else setRideState("listening", { headline: "Mic is live", sub: "Your turn — say something anytime." });
+          await sleep(220);
+          if (!isRide(session)) break;
+          if (ride.readGen !== gen || ride.recording || ride.sending) continue;
+          if (!ride.queue.length) setRideState("idle");
         }
       } catch (err) {
         if (isRide(session)) {
@@ -1878,11 +1649,15 @@
       } finally {
         if (ride.session === session) {
           ride.readerRunning = false;
-          ride.reading = false;
-          if (ride.active && !ride.muted && !micBusy()) {
+          if (ride.active && !ride.recording && !ride.sending && !ride.reading) {
             const overlay = $("ride-overlay");
             const st = overlay && overlay.dataset.state;
-            if (st !== "error" && st !== "notice") setRideState("listening");
+            if (st === "reading") setRideState("idle");
+            if (ride.queue.length) {
+              setTimeout(() => {
+                if (ride.session === session) kickReader();
+              }, 40);
+            }
           }
         }
       }
@@ -1895,8 +1670,6 @@
     if (!state.room) return;
     $("settings-ident").textContent = `You're ${state.name} in room ${state.room}.`;
     $("pref-read").checked = Boolean(state.prefs.readAloud);
-    $("pref-auto").checked = Boolean(state.prefs.autoReply);
-    $("sens-select").value = state.prefs.micSensitivity || "normal";
     refreshVoices();
     $("settings-modal").classList.remove("hidden");
   }
@@ -1909,22 +1682,12 @@
     state.prefs = sanitizePrefs(state.prefs, PRESETS[state.name] || PRESETS.John);
     saveProfile();
     $("pref-read").checked = state.prefs.readAloud;
-    $("pref-auto").checked = state.prefs.autoReply;
-    $("sens-select").value = state.prefs.micSensitivity || "normal";
-  }
-
-  function onSensChange() {
-    const val = $("sens-select").value;
-    state.prefs.micSensitivity = ["low", "normal", "high"].includes(val) ? val : "normal";
-    saveProfile();
-    toast(`Mic sensitivity: ${state.prefs.micSensitivity}`);
   }
 
   function onToggleRead() {
     const checked = $("pref-read").checked;
     state.prefs.readAloud = checked;
     if (!checked) {
-      state.prefs.autoReply = false;
       try {
         window.speechSynthesis && window.speechSynthesis.cancel();
       } catch {}
@@ -1932,20 +1695,6 @@
       // This change event is a user gesture; unlock speech now.
       ensureAudio();
       primeSpeech("Read aloud on.");
-    }
-    commitPrefs();
-  }
-
-  function onToggleAuto() {
-    const checked = $("pref-auto").checked;
-    state.prefs.autoReply = checked;
-    if (checked) {
-      const wasRead = state.prefs.readAloud;
-      state.prefs.readAloud = true;
-      if (!wasRead) {
-        ensureAudio();
-        primeSpeech("Hands-free replies on.");
-      }
     }
     commitPrefs();
   }
@@ -2094,8 +1843,6 @@
       if (e.target === $("settings-modal")) closeSettings();
     });
     $("pref-read").addEventListener("change", onToggleRead);
-    $("pref-auto").addEventListener("change", onToggleAuto);
-    $("sens-select").addEventListener("change", onSensChange);
     $("voice-select").addEventListener("change", onVoiceChange);
     $("test-voice-btn").addEventListener("click", onTestVoice);
     $("change-room-btn").addEventListener("click", changeRoom);
@@ -2104,7 +1851,7 @@
     $("start-ride-btn").addEventListener("click", () => {
       startRideMode();
     });
-    $("ride-mute").addEventListener("click", toggleRideMute);
+    $("ride-talk-btn").addEventListener("click", onTalkTap);
     $("ride-stop").addEventListener("click", () => {
       stopRideMode();
     });
@@ -2114,16 +1861,6 @@
         if (ride.active) {
           acquireWakeLock();
           ensureAudio();
-          const engine = mic.engine;
-          if (engine) {
-            let live = true;
-            try {
-              live = engine.stream.active && engine.stream.getAudioTracks().some((t) => t.readyState === "live");
-            } catch {
-              live = false;
-            }
-            if (!live) recoverMic(engine.session);
-          }
         }
         if (state.room && !state.wsOpen) {
           connectWS(false);

@@ -2,7 +2,7 @@
 
 A tiny two-person, hands-free comms app for a ride down NH544.
 
-- **John** (on the Dio): in Ride Mode the **mic stays live** the whole time. Whatever he says is auto-segmented by voice activity and sent as a voice clip **and** a Whisper transcript once he pauses (~1.3s). Sandhra's texts are read aloud into his AirPods; the mic is gated while she is being read out. Pause/Resume mic button + Mic sensitivity setting included.
+- **John** (riding in the Omni): in Ride Mode, her texts are read aloud into his AirPods and he **taps a giant button** to record a voice note and taps again to send. A 20s auto-stop, chimes, and a spoken "Sent." keep his eyes on the road. Sandhra gets the original clip **and** a Whisper transcript. Tapping while she is being read aloud cuts the TTS off and records immediately (barge-in).
 - **Sandhra** (in the Baleno): normal text chat. John's replies arrive as a transcript plus the original voice recording.
 - **Rooms**: pick a name (John / Sandhra) + a room code on both phones. No accounts, no installs.
 
@@ -19,19 +19,20 @@ iPhone Safari ──WebSocket──▶ Cloudflare Worker (fast-n-furious-relay)
                                  ▼
                      Durable Object per room code (SQLite)
                      ├─ text messages (Sandhra)
-                     ├─ voice notes (John, VAD-segmented WAV clips)
+                     ├─ voice notes (John, tap-to-talk WAV clips, up to 20s)
                      ├─ Whisper transcript (@cf/openai/whisper-large-v3-turbo)
                      └─ presence + history
 ```
 
 ### Ride Mode flow (John's phone)
 
-1. Tap **Start Ride Mode** once → requests mic permission, unlocks Safari audio, holds the screen wake lock, and opens a **continuous mic** until End. Keep the screen on, plugged in, Safari in the foreground.
-2. The first ~0.8s learns the noise floor (fan/wind/helmet), then the mic VAD arms. The overlay shows a live level meter + **MIC LIVE**.
-3. John speaks → **Hearing you…** → when he pauses for ~1.3s (or hits 15s max), the clip uploads. A tentative capture needs 240ms of sustained sound and 650ms minimum to become a note.
-4. Her text arrives → chime → read aloud in the AirPods. While TTS plays (plus ~0.4s cooldown) the VAD is gated so her voice isn't captured; if John is mid-sentence, TTS waits for him to finish.
-5. **Pause mic** discards any in-progress capture and stops broadcasting until resumed. **Mic sensitivity** (Settings) switches the noise-margin between Low / Normal / High.
-6. Messages that arrive while reading/recording are queued and handled next.
+1. Tap **Start Ride Mode** once → unlocks Safari audio, holds the screen wake lock, asks for mic permission once, and primes TTS: *"Ride mode ready. Tap the big button to record."* Keep the screen on, plugged in, Safari in the foreground.
+2. **Idle:** huge **Tap to talk** button (the whole centre of the overlay). The mic is closed while idle.
+3. **Tap once:** rising chime, 160ms later recording starts → red overlay, **Recording…**, remaining-seconds countdown (20 → 1) on the ring.
+4. **Tap again:** falling chime, stop, WAV, upload → Sandhra gets the voice note; transcript follows from Whisper. A spoken **"Sent."** confirms it.
+5. **Auto-stop at 20s** if he doesn't tap. Silence/quiet clips are discarded.
+6. Her text arrives → chime → read aloud in the AirPods. **Tapping while she's being read** cuts the TTS off and starts recording (barge-in). Texts that arrive while he's recording are read after he sends.
+7. **Settings** now has just Read-aloud + voice picker; the old continuous-mic controls were removed.
 
 ### Frontend files
 

@@ -813,17 +813,11 @@ select {
   max-width: 560px;
 }
 
-.overlay[data-state="hearing"] {
+.overlay[data-state="recording"] {
   background:
-    radial-gradient(820px 520px at 50% 18%, rgba(225, 6, 0, 0.34), transparent 66%),
+    radial-gradient(820px 520px at 50% 18%, rgba(225, 6, 0, 0.36), transparent 66%),
     radial-gradient(500px 300px at 50% 95%, rgba(255, 106, 0, 0.16), transparent 70%),
     #070406;
-}
-
-.overlay[data-state="paused"] {
-  background:
-    radial-gradient(820px 500px at 50% 18%, rgba(120, 130, 160, 0.09), transparent 66%),
-    #05060a;
 }
 
 .ride-top {
@@ -846,13 +840,6 @@ select {
   font-size: 18px;
   letter-spacing: 0.05em;
   color: var(--orange);
-}
-
-.ride-actions {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex: 0 0 auto;
 }
 
 .ride-pill {
@@ -886,17 +873,13 @@ select {
   background: rgba(255, 106, 0, 0.1);
 }
 
-.mic-pill[data-mode="paused"] {
-  color: #c8cbdc;
+.mic-pill[data-mode="off"],
+.mic-pill[data-mode="rec"] {
+  color: #ffb4ae;
+  border-color: rgba(255, 69, 58, 0.45);
+  background: rgba(225, 6, 0, 0.18);
 }
 
-.mic-pill[data-mode="off"] {
-  color: #ff9b97;
-  border-color: rgba(255, 69, 58, 0.35);
-  background: rgba(255, 69, 58, 0.1);
-}
-
-.ride-mute,
 .ride-stop {
   appearance: none;
   flex: 0 0 auto;
@@ -904,7 +887,7 @@ select {
   border: 1px solid var(--line-strong);
   color: #fff;
   border-radius: 99px;
-  padding: 9px 13px;
+  padding: 9px 16px;
   font-size: 12.5px;
   font-weight: 700;
   font-family: inherit;
@@ -913,13 +896,6 @@ select {
   white-space: nowrap;
 }
 
-.ride-mute.is-paused {
-  background: rgba(255, 106, 0, 0.18);
-  border-color: rgba(255, 106, 0, 0.55);
-  color: #ffd1a8;
-}
-
-.ride-mute:active,
 .ride-stop:active {
   transform: translateY(1px);
 }
@@ -932,7 +908,38 @@ select {
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 8px 0;
+  padding: 0;
+}
+
+.ride-talk {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  width: 100%;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0;
+  margin: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+  border-radius: 24px;
+}
+
+.ride-talk:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 106, 0, 0.6);
+}
+
+.ride-talk:active .ride-ring {
+  transform: scale(0.985);
 }
 
 .ride-ring {
@@ -942,9 +949,10 @@ select {
   display: grid;
   place-items: center;
   margin-bottom: 6px;
+  transition: transform 0.1s ease;
 }
 
-.overlay[data-state="hearing"] .ride-ring {
+.overlay[data-state="recording"] .ride-ring {
   filter: drop-shadow(0 0 22px rgba(255, 106, 0, 0.45));
 }
 
@@ -966,21 +974,30 @@ select {
   stroke: rgba(255, 138, 0, 0.85);
   stroke-width: 7;
   stroke-linecap: round;
-  opacity: 1;
+  opacity: 0.6;
   transition: opacity 0.18s ease;
 }
 
 .overlay[data-state="reading"] .ring-progress {
-  opacity: 0.2;
+  opacity: 0.18;
   stroke: #ffffff;
 }
 
-.overlay[data-state="hearing"] .ring-progress {
+.overlay[data-state="recording"] .ring-progress {
   stroke: #ff8a00;
   opacity: 1;
 }
 
-.overlay[data-state="paused"] .ring-progress,
+.overlay[data-state="sent"] .ring-progress {
+  stroke: var(--green);
+  opacity: 0.65;
+}
+
+.overlay[data-state="processing"] .ring-progress,
+.overlay[data-state="sending"] .ring-progress {
+  opacity: 0.25;
+}
+
 .overlay[data-state="error"] .ring-progress,
 .overlay[data-state="notice"] .ring-progress {
   opacity: 0;
@@ -994,6 +1011,22 @@ select {
 }
 
 .ride-count {
+  display: none;
+}
+
+.overlay[data-state="recording"] .ride-count {
+  display: block;
+  font-family: var(--display);
+  font-style: italic;
+  font-weight: 900;
+  font-size: clamp(76px, 23vw, 104px);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: #fff;
+  text-shadow: 0 0 34px rgba(255, 106, 0, 0.6);
+}
+
+.overlay[data-state="recording"] .ride-icon {
   display: none;
 }
 
@@ -1015,50 +1048,17 @@ select {
   text-shadow: 0 0 30px rgba(53, 208, 127, 0.45);
 }
 
-.mic-meter {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 5px;
-  height: 46px;
-  margin-top: 20px;
-  transition: opacity 0.2s ease;
-}
-
-.mic-meter span {
-  display: block;
-  width: 5px;
-  height: 4px;
-  border-radius: 3px;
-  background: linear-gradient(180deg, var(--orange-2), var(--orange));
-  transition: height 0.05s linear;
-}
-
-.overlay[data-state="reading"] .mic-meter,
-.overlay[data-state="processing"] .mic-meter,
-.overlay[data-state="sending"] .mic-meter {
-  opacity: 0.18;
-}
-
-.overlay[data-state="paused"] .mic-meter span,
-.overlay[data-state="error"] .mic-meter span {
-  height: 4px !important;
-  background: #555c70;
-}
-
-.overlay[data-state="hearing"] .mic-meter span {
-  background: linear-gradient(180deg, #ffd0a8, #ff6a00);
-}
-
 .ride-headline {
+  display: block;
   margin: 20px 0 8px;
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 800;
   letter-spacing: 0.01em;
   line-height: 1.15;
 }
 
 .ride-sub {
+  display: block;
   margin: 0;
   max-width: 310px;
   font-size: 14.5px;
@@ -1070,7 +1070,7 @@ select {
   color: #ffd7ad;
 }
 
-.overlay[data-state="hearing"] .ride-headline {
+.overlay[data-state="recording"] .ride-headline {
   margin-top: 18px;
   font-family: var(--display);
   font-style: italic;
@@ -1081,12 +1081,8 @@ select {
   text-shadow: 0 0 28px rgba(255, 106, 0, 0.5);
 }
 
-.overlay[data-state="hearing"] .ride-sub {
+.overlay[data-state="recording"] .ride-sub {
   color: #ffd9c2;
-}
-
-.overlay[data-state="paused"] .ride-headline {
-  color: #c8cbdc;
 }
 
 .overlay[data-state="sent"] .ride-headline {
