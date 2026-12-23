@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07080c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Fast n Furious · One Last Ride</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- JOIN -->
+  <section id="join-view" class="view join">
+    <div class="join-bg" aria-hidden="true"></div>
+    <div class="join-inner">
+      <p class="kicker">COIMBATORE · ONE LAST RIDE</p>
+      <h1 class="logo">FAST <span class="logo-n">n</span> FURIOUS</h1>
+      <p class="tagline">Two roads. Seven minutes. One room.</p>
+
+      <div id="continue-box" class="continue-box hidden">
+        <button id="continue-btn" class="btn primary big" type="button"></button>
+        <p class="or-line"><span>or start fresh</span></p>
+      </div>
+
+      <div class="panel">
+        <p class="panel-label">Who are you?</p>
+        <div class="role-grid" role="group" aria-label="Choose your name">
+          <button type="button" class="role-card" data-role="John">
+            <span class="role-name">John</span>
+            <span class="role-sub">Dio · hands-free ride mode</span>
+          </button>
+          <button type="button" class="role-card" data-role="Sandhra">
+            <span class="role-name">Sandhra</span>
+            <span class="role-sub">Baleno · text mode</span>
+          </button>
+        </div>
+        <p id="preset-preview" class="preset-preview">Pick a name — the right ride preset sets itself up.</p>
+
+        <label class="field-label" for="code-input">Room code</label>
+        <div class="code-row">
+          <input id="code-input" class="code-input" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="e.g. RIDE26">
+          <button id="enter-btn" class="btn primary" type="button">Let's ride</button>
+        </div>
+        <p id="join-error" class="error-text" role="alert"></p>
+      </div>
+
+      <p class="join-foot">Use the same code on both phones. Keep your eyes on the road.</p>
+    </div>
+  </section>
+
+  <!-- CHAT -->
+  <section id="chat-view" class="view chat hidden">
+    <header class="chat-header">
+      <div class="chat-title">
+        <div class="room-line">
+          <span class="logo-small">FAST n FURIOUS</span>
+          <span class="room-pill" id="room-label">ROOM</span>
+        </div>
+        <div class="status-line">
+          <span id="conn-dot" class="dot connecting"></span>
+          <span id="conn-label">Connecting…</span>
+          <span class="sep">·</span>
+          <span id="presence-label">—</span>
+        </div>
+      </div>
+      <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings">⚙</button>
+    </header>
+
+    <div id="ride-banner" class="ride-banner hidden">
+      <div class="ride-banner-text">
+        <b>Ride mode</b>
+        <span>Her texts play into your earphones, then the mic opens for 10 seconds.</span>
+      </div>
+      <button id="start-ride-btn" class="btn ride-btn" type="button">Start Ride Mode</button>
+    </div>
+
+    <main id="messages" class="messages" aria-live="polite"></main>
+
+    <form id="composer" class="composer" autocomplete="off">
+      <input id="msg-input" class="msg-input" type="text" enterkeyhint="send" maxlength="500" placeholder="Message…" autocomplete="off" autocorrect="on" spellcheck="true">
+      <button id="send-btn" class="btn primary send-btn" type="submit" disabled>Send</button>
+    </form>
+  </section>
+
+  <!-- RIDE OVERLAY -->
+  <section id="ride-overlay" class="overlay hidden" data-state="listening" aria-label="Ride mode">
+    <div class="ride-top">
+      <div class="ride-brand">RIDE MODE <span id="ride-online" class="ride-pill">—</span></div>
+      <button id="ride-stop" class="ride-stop" type="button">End</button>
+    </div>
+
+    <div class="ride-center">
+      <div class="ride-ring">
+        <svg viewBox="0 0 220 220" class="ring-svg" aria-hidden="true">
+          <circle cx="110" cy="110" r="96" class="ring-track"></circle>
+          <circle cx="110" cy="110" r="96" class="ring-progress" id="ring-progress"></circle>
+        </svg>
+        <div class="ride-ring-inner">
+          <div id="ride-count" class="ride-count">10</div>
+          <div id="ride-icon" class="ride-icon">🎧</div>
+        </div>
+      </div>
+      <h2 id="ride-headline" class="ride-headline">Listening</h2>
+      <p id="ride-sub" class="ride-sub">Sandhra's messages will play in your earphones.</p>
+    </div>
+
+    <div class="ride-last">
+      <div class="ride-last-label">Last message</div>
+      <div id="ride-last-text" class="ride-last-text">—</div>
+    </div>
+
+    <p class="ride-warn">Keep this screen on. Don't lock the phone or leave Safari.</p>
+  </section>
+
+  <!-- SETTINGS -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="settings-title">Settings</h2>
+        <button id="settings-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <p id="settings-ident" class="settings-ident"></p>
+
+      <label class="switch-row">
+        <span><b>Read incoming messages aloud</b><small>Speak her texts into your earphones using Safari's voice.</small></span>
+        <input id="pref-read" type="checkbox" class="switch">
+      </label>
+      <label class="switch-row">
+        <span><b>Hands-free reply</b><small>After her message is fully read out, open the mic for 10 seconds and send it as a voice note with transcript.</small></span>
+        <input id="pref-auto" type="checkbox" class="switch">
+      </label>
+
+      <div class="voice-row">
+        <label for="voice-select">Read-aloud voice</label>
+        <select id="voice-select" class="select"></select>
+        <button id="test-voice-btn" class="btn ghost" type="button">Test voice</button>
+      </div>
+
+      <div class="modal-actions">
+        <button id="change-room-btn" class="btn ghost" type="button">Change name / room</button>
+        <button id="leave-btn" class="btn danger" type="button">Leave room</button>
+      </div>
+      <p class="fineprint">Messages stay in this room until the room is cleared. Your speech is read by Safari on this phone; transcripts come from Whisper.</p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+</div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
